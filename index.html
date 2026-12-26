@@ -682,5 +682,27 @@
   });
 </script>
 
+<script>
+  // ----- Contagem de acessos (invisível para quem visita) -----
+  (function(){
+    var TRACKER_URL = 'COLE_AQUI_A_URL_DO_WORKER'; // ex.: https://leticia-hercules-tracker.SEU-USUARIO.workers.dev
+    try {
+      // Abra o site uma vez com ?semrastro no final para não contar os seus próprios acessos neste aparelho.
+      if (/[?&]semrastro\b/.test(location.search)) localStorage.setItem('semrastro', '1');
+      if (localStorage.getItem('semrastro') === '1') return;
+    } catch (e) {}
+    if (TRACKER_URL.indexOf('https://') !== 0) return;
+    if (location.protocol === 'file:' || location.hostname === 'localhost') return;
+    try {
+      fetch(TRACKER_URL.replace(/\/$/, '') + '/hit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ p: location.pathname, r: document.referrer || '' }),
+        keepalive: true,
+        mode: 'cors'
+      }).catch(function(){});
+    } catch (e) {}
+  })();
+</script>
 </body>
 </html>
