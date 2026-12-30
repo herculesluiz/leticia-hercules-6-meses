@@ -685,7 +685,7 @@
 <script>
   // ----- Contagem de acessos (invisível para quem visita) -----
   (function(){
-    var TRACKER_URL = 'https://leticia-hercules-tracker.herculescc.workers.dev'; // ex.: https://leticia-hercules-tracker.SEU-USUARIO.workers.dev
+    var TRACKER_URL = 'https://leticia-hercules-tracker.herculescc.workers.dev';
     try {
       // Abra o site uma vez com ?semrastro no final para não contar os seus próprios acessos neste aparelho.
       if (/[?&]semrastro\b/.test(location.search)) localStorage.setItem('semrastro', '1');
@@ -693,15 +693,45 @@
     } catch (e) {}
     if (TRACKER_URL.indexOf('https://') !== 0) return;
     if (location.protocol === 'file:' || location.hostname === 'localhost') return;
-    try {
-      fetch(TRACKER_URL.replace(/\/$/, '') + '/hit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ p: location.pathname, r: document.referrer || '' }),
-        keepalive: true,
-        mode: 'cors'
-      }).catch(function(){});
-    } catch (e) {}
+
+    var info = { p: location.pathname, r: document.referrer || '' };
+    try { info.sw = Math.min(screen.width, screen.height) + 'x' + Math.max(screen.width, screen.height) + '@' + (window.devicePixelRatio || 1); } catch (e) {}
+    try { info.lg = navigator.language || ''; } catch (e) {}
+    try { info.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    try { if (navigator.hardwareConcurrency) info.cr = navigator.hardwareConcurrency; } catch (e) {}
+    try { if (navigator.deviceMemory) info.mm = navigator.deviceMemory; } catch (e) {}
+    try { if (navigator.connection && navigator.connection.effectiveType) info.cn = navigator.connection.effectiveType; } catch (e) {}
+
+    var sent = false;
+    function send() {
+      if (sent) return;
+      sent = true;
+      try {
+        fetch(TRACKER_URL.replace(/\/$/, '') + '/hit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify(info),
+          keepalive: true,
+          mode: 'cors'
+        }).catch(function(){});
+      } catch (e) {}
+    }
+
+    // Chrome/Edge/Samsung Internet no Android informam o modelo do aparelho por Client Hints.
+    var uad = navigator.userAgentData;
+    if (uad && uad.getHighEntropyValues) {
+      var timer = setTimeout(send, 1500);
+      uad.getHighEntropyValues(['model', 'platformVersion', 'architecture', 'bitness'])
+        .then(function(v){
+          info.m = v.model || '';
+          info.ov = v.platformVersion || '';
+          info.ar = ((v.architecture || '') + (v.bitness ? '-' + v.bitness : '')) || '';
+        })
+        .catch(function(){})
+        .then(function(){ clearTimeout(timer); send(); });
+    } else {
+      send();
+    }
   })();
 </script>
 </body>

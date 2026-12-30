@@ -6,7 +6,16 @@ CREATE TABLE IF NOT EXISTS hits (
   city     TEXT,
   ua       TEXT,
   path     TEXT,
-  referrer TEXT
+  referrer TEXT,
+  model    TEXT,   -- modelo do aparelho (só Android/Chromium)
+  osver    TEXT,   -- versão do sistema
+  arch     TEXT,   -- arquitetura do processador
+  screen   TEXT,   -- largura x altura @ densidade
+  lang     TEXT,   -- idioma do navegador
+  tz       TEXT,   -- fuso horário
+  cores    INTEGER,-- núcleos do processador
+  mem      REAL,   -- memória aproximada (GB)
+  net      TEXT    -- tipo de conexão (4g, 3g...)
 );
 
 CREATE INDEX IF NOT EXISTS idx_hits_ts ON hits(ts);

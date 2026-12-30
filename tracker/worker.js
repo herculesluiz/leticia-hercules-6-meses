@@ -41,8 +41,12 @@ async function handleHit(request, env) {
   }
 
   const cf = request.cf || {};
+  const num = (v, max) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= max ? n : null; };
   await env.DB
-    .prepare('INSERT INTO hits (ts, ip, country, city, ua, path, referrer) VALUES (?,?,?,?,?,?,?)')
+    .prepare(
+      'INSERT INTO hits (ts, ip, country, city, ua, path, referrer, model, osver, arch, screen, lang, tz, cores, mem, net) ' +
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+    )
     .bind(
       now,
       ip,
@@ -50,7 +54,16 @@ async function handleHit(request, env) {
       clip(cf.city, 80),
       clip(request.headers.get('User-Agent') || '', 300),
       clip(body.p, 200),
-      clip(body.r, 300)
+      clip(body.r, 300),
+      clip(body.m, 60),
+      clip(body.ov, 30),
+      clip(body.ar, 30),
+      clip(body.sw, 30),
+      clip(body.lg, 30),
+      clip(body.tz, 60),
+      num(body.cr, 512),
+      num(body.mm, 1024),
+      clip(body.cn, 10)
     )
     .run();
 
@@ -90,12 +103,13 @@ async function handleStats(request, env) {
       'FROM hits WHERE ts >= ? GROUP BY d ORDER BY d'
     ).bind(since),
     env.DB.prepare(
-      'SELECT ip, COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last, ' +
-      'MAX(country) AS country, MAX(city) AS city, MAX(ua) AS ua ' +
-      'FROM hits GROUP BY ip ORDER BY last DESC LIMIT 100'
+      'SELECT ip, n, first, ts AS last, country, city, ua, model, osver, arch, screen, lang, tz, cores, mem, net FROM (' +
+      'SELECT *, COUNT(*) OVER (PARTITION BY ip) AS n, MIN(ts) OVER (PARTITION BY ip) AS first, ' +
+      'ROW_NUMBER() OVER (PARTITION BY ip ORDER BY id DESC) AS rn FROM hits' +
+      ') WHERE rn = 1 ORDER BY ts DESC LIMIT 100'
     ),
     env.DB.prepare(
-      'SELECT ts, ip, country, city, ua, path, referrer FROM hits ORDER BY id DESC LIMIT 50'
+      'SELECT ts, ip, country, city, ua, path, referrer, model, osver, arch, screen, lang, tz, cores, mem, net FROM hits ORDER BY id DESC LIMIT 50'
     )
   ]);
 
@@ -169,7 +183,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   table{width:100%;border-collapse:collapse;font-size:.82rem}
   th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
   th{color:var(--soft);font-weight:500}
-  td.wrap{white-space:normal;word-break:break-word;min-width:160px}
+  td.wrap{white-space:normal;word-break:break-word;min-width:160px;max-width:280px}
   tr:last-child td{border-bottom:none}
   #login{max-width:340px;margin:18vh auto 0;text-align:center}
   #login input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:1rem;margin:14px 0 10px}
@@ -208,13 +222,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
   <h2>Por IP</h2>
   <div class="panel"><table>
-    <thead><tr><th>IP</th><th>Acessos</th><th>Local</th><th>Aparelho</th><th>Primeiro</th><th>Último</th></tr></thead>
+    <thead><tr><th>IP</th><th>Acessos</th><th>Local</th><th>Aparelho</th><th>Tela</th><th>Detalhes</th><th>Idioma · fuso</th><th>Primeiro</th><th>Último</th></tr></thead>
     <tbody id="ips"></tbody>
   </table></div>
 
   <h2>Acessos recentes</h2>
   <div class="panel"><table>
-    <thead><tr><th>Quando</th><th>IP</th><th>Local</th><th>Aparelho</th><th>Origem</th></tr></thead>
+    <thead><tr><th>Quando</th><th>IP</th><th>Local</th><th>Aparelho</th><th>Tela</th><th>Detalhes</th><th>Idioma · fuso</th><th>Origem</th></tr></thead>
     <tbody id="recent"></tbody>
   </table></div>
 </main>
@@ -235,14 +249,56 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
     });
   }
-  function device(ua){
-    ua = ua || '';
-    var os = /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' :
-             /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' :
-             /Linux/.test(ua) ? 'Linux' : '?';
-    var br = /Edg\\//.test(ua) ? 'Edge' : /CriOS|Chrome/.test(ua) ? 'Chrome' :
-             /FxiOS|Firefox/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : '';
-    return br ? os + ' · ' + br : os;
+  var IPHONES = {
+    '320x568@2':'5, 5s, SE 1', '375x667@2':'6, 6s, 7, 8, SE 2, SE 3', '414x736@3':'6 Plus, 7 Plus, 8 Plus',
+    '375x812@3':'X, XS, 11 Pro, 12 mini, 13 mini', '414x896@2':'XR, 11', '414x896@3':'XS Max, 11 Pro Max',
+    '390x844@3':'12, 12 Pro, 13, 13 Pro, 14', '428x926@3':'12 Pro Max, 13 Pro Max, 14 Plus',
+    '393x852@3':'14 Pro, 15, 15 Pro, 16', '430x932@3':'14 Pro Max, 15 Plus, 15 Pro Max, 16 Plus',
+    '402x874@3':'16 Pro, 17, 17 Pro', '440x956@3':'16 Pro Max, 17 Pro Max', '420x912@3':'Air'
+  };
+  function osName(ua){
+    if (ua.indexOf('iPhone') > -1) return 'iPhone';
+    if (ua.indexOf('iPad') > -1) return 'iPad';
+    if (ua.indexOf('Android') > -1) return 'Android';
+    if (ua.indexOf('Windows') > -1) return 'Windows';
+    if (ua.indexOf('Mac OS X') > -1 || ua.indexOf('Macintosh') > -1) return 'Mac';
+    if (ua.indexOf('Linux') > -1) return 'Linux';
+    return '?';
+  }
+  function browserName(ua){
+    if (ua.indexOf('SamsungBrowser') > -1) return 'Samsung Internet';
+    if (ua.indexOf('Edg/') > -1 || ua.indexOf('EdgA/') > -1 || ua.indexOf('EdgiOS/') > -1) return 'Edge';
+    if (ua.indexOf('OPR/') > -1) return 'Opera';
+    if (ua.indexOf('CriOS') > -1 || ua.indexOf('Chrome') > -1) return 'Chrome';
+    if (ua.indexOf('FxiOS') > -1 || ua.indexOf('Firefox') > -1) return 'Firefox';
+    if (ua.indexOf('Safari') > -1) return 'Safari';
+    return '';
+  }
+  function device(r){
+    var ua = r.ua || '';
+    var os = osName(ua), parts = [];
+    var major = parseInt(r.osver, 10);
+    var guess = (os === 'iPhone' && !r.model) ? IPHONES[r.screen] : '';
+    if (r.model) parts.push(r.model);
+    else if (guess) parts.push('iPhone (provável: ' + guess + ')');
+    var osLabel = os;
+    if (os === 'Windows' && major) osLabel = major >= 13 ? 'Windows 11' : 'Windows 10';
+    else if (major) osLabel = os + ' ' + major;
+    parts.push(guess ? 'iOS' : osLabel);
+    var br = browserName(ua);
+    if (br) parts.push(br);
+    return parts.join(' · ');
+  }
+  function extras(r){
+    var a = [];
+    if (r.cores) a.push(r.cores + ' núcleos');
+    if (r.mem) a.push('~' + r.mem + ' GB');
+    if (r.net) a.push(r.net);
+    if (r.arch) a.push(r.arch);
+    return a.join(' · ') || '—';
+  }
+  function langTz(r){
+    return [r.lang, r.tz].filter(Boolean).join(' · ') || '—';
   }
   function place(r){
     return [r.city, r.country].filter(Boolean).join(', ') || '—';
@@ -283,7 +339,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       tr.appendChild(td(r.ip || '—'));
       tr.appendChild(td(r.n));
       tr.appendChild(td(place(r)));
-      tr.appendChild(td(device(r.ua)));
+      tr.appendChild(td(device(r), 'wrap'));
+      tr.appendChild(td(r.screen || '—'));
+      tr.appendChild(td(extras(r)));
+      tr.appendChild(td(langTz(r)));
       tr.appendChild(td(fmt(r.first)));
       tr.appendChild(td(fmt(r.last)));
       ips.appendChild(tr);
@@ -295,7 +354,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       tr.appendChild(td(fmt(r.ts)));
       tr.appendChild(td(r.ip || '—'));
       tr.appendChild(td(place(r)));
-      tr.appendChild(td(device(r.ua)));
+      tr.appendChild(td(device(r), 'wrap'));
+      tr.appendChild(td(r.screen || '—'));
+      tr.appendChild(td(extras(r)));
+      tr.appendChild(td(langTz(r)));
       tr.appendChild(td(origin(r), 'wrap'));
       rec.appendChild(tr);
     });
